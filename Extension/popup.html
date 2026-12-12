@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <style>
+        /* GimmaVid theme: deep black-blue background with neon orange
+           (primary) and electric cyan (accent) accents, matching the app
+           icon (GimmaVidIcon.png). Larger text/controls for elderly users. */
+        * { box-sizing: border-box; }
+
+        body {
+            width: 320px;
+            margin: 0;
+            padding: 20px;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #020B12;
+            color: #E8EDF2;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        h1 {
+            font-size: 17px;
+            font-weight: 600;
+            margin: 0 0 20px;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        h1 img {
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            flex-shrink: 0;
+        }
+
+        .section { margin-bottom: 18px; }
+
+        label.field-label {
+            display: block;
+            margin-bottom: 6px;
+            font-weight: 500;
+            font-size: 12px;
+            color: #8FA0AE;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 11px 12px;
+            background: #0A1826;
+            border: 1px solid #153349;
+            border-radius: 10px;
+            color: #E8EDF2;
+            font-size: 14px;
+            font-family: inherit;
+            outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        input[type="text"]::placeholder { color: #55677A; }
+        input[type="text"]:focus {
+            border-color: #01F8FD;
+            box-shadow: 0 0 0 3px rgba(1, 248, 253, 0.15);
+        }
+        input[type="text"].invalid { border-color: #f87171; }
+
+        .input-error {
+            display: none;
+            margin-top: 5px;
+            font-size: 12px;
+            color: #f87171;
+        }
+        .input-error.show { display: block; }
+
+        /* Connection status chip: dot + short words, updated on open/save */
+        .conn-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 8px;
+            font-size: 12px;
+            color: #8FA0AE;
+        }
+        .conn-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #7C8EA0;
+            flex-shrink: 0;
+        }
+        .conn-chip.ok .conn-dot { background: #4ade80; }
+        .conn-chip.error .conn-dot { background: #f87171; }
+
+        /* Toggle switch */
+        .toggle-container {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px;
+            background: #0A1826;
+            border: 1px solid #153349;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .toggle-container:hover { background: #0E2233; }
+        .toggle-container input[type="checkbox"] {
+            position: absolute;
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .toggle-switch {
+            position: relative;
+            width: 40px;
+            height: 22px;
+            background: #23404F;
+            border-radius: 11px;
+            flex-shrink: 0;
+            transition: background 0.2s;
+        }
+        .toggle-switch::after {
+            content: '';
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 16px;
+            height: 16px;
+            background: #fff;
+            border-radius: 50%;
+            transition: transform 0.2s;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+        }
+        .toggle-container input:checked + .toggle-switch {
+            background: linear-gradient(135deg, #FF5500, #FF8A30);
+        }
+        .toggle-container input:checked + .toggle-switch::after {
+            transform: translateX(18px);
+        }
+        .toggle-text {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .toggle-text strong {
+            font-size: 14px;
+            font-weight: 500;
+            color: #E8EDF2;
+        }
+        .toggle-text small {
+            font-size: 12px;
+            color: #7C8EA0;
+            line-height: 1.4;
+        }
+        /* YouTube auth state lives inside the toggle row now */
+        .cookie-inline {
+            margin-top: 3px;
+            font-size: 12px;
+            color: #8FA0AE;
+            line-height: 1.4;
+        }
+        .cookie-inline.ok { color: #4ade80; }
+        .cookie-inline.missing { color: #fbbf24; }
+
+        button {
+            width: 100%;
+            padding: 13px;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            font-family: inherit;
+            transition: all 0.15s;
+        }
+        button:focus-visible {
+            outline: 2px solid #01F8FD;
+            outline-offset: 2px;
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: default;
+        }
+        button.primary {
+            background: linear-gradient(135deg, #FF5500, #FF8A30);
+            color: #fff;
+            box-shadow: 0 2px 8px rgba(255, 85, 0, 0.3);
+        }
+        button.primary:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(255, 85, 0, 0.4);
+        }
+        button.secondary {
+            background: #0A1826;
+            color: #E8EDF2;
+            border: 1px solid #153349;
+            margin-top: 8px;
+        }
+        button.secondary:hover:not(:disabled) {
+            background: #0E2233;
+            border-color: #1F4A66;
+        }
+
+        /* Unsaved-changes marker under the buttons */
+        .unsaved {
+            display: none;
+            margin-top: 8px;
+            font-size: 12px;
+            color: #fbbf24;
+            text-align: center;
+        }
+        .unsaved.show { display: block; }
+
+        .status {
+            margin-top: 14px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            font-size: 13px;
+            line-height: 1.5;
+            display: none;
+        }
+        .status.success {
+            background: rgba(34, 197, 94, 0.1);
+            color: #4ade80;
+            border: 1px solid rgba(34, 197, 94, 0.3);
+        }
+        .status.error {
+            background: rgba(239, 68, 68, 0.1);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+        .status.info {
+            background: rgba(1, 248, 253, 0.08);
+            color: #5CEAFB;
+            border: 1px solid rgba(1, 248, 253, 0.3);
+        }
+        .status.warning {
+            background: rgba(245, 158, 11, 0.1);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+
+        /* Context hint: shown only when cookies are off or not found */
+        .hint {
+            display: none;
+            margin-top: 14px;
+            padding: 10px 12px;
+            background: rgba(1, 248, 253, 0.07);
+            border: 1px solid rgba(1, 248, 253, 0.25);
+            border-radius: 10px;
+            font-size: 12px;
+            color: #9FE8F2;
+            line-height: 1.5;
+        }
+        .hint.show { display: block; }
+        .hint strong { color: #D2F7FC; }
+    </style>
+</head>
+<body>
+    <h1><img src="icon48.png" alt="">Настройки GimmaVid</h1>
+
+    <form id="settingsForm">
+        <div class="section">
+            <label class="field-label" for="serverUrl">URL сервера</label>
+            <input type="text" id="serverUrl" placeholder="http://localhost:8080" autocomplete="off">
+            <div class="input-error" id="urlError">Должно начинаться с http:// или https://</div>
+            <div class="conn-row conn-chip" id="connChip">
+                <span class="conn-dot"></span><span id="connText">Проверка соединения…</span>
+            </div>
+        </div>
+
+        <div class="section">
+            <label class="toggle-container">
+                <input type="checkbox" id="sendCookies">
+                <span class="toggle-switch"></span>
+                <span class="toggle-text">
+                    <strong>Передавать cookie-файлы</strong>
+                    <small>Для приватных и возрастных видео</small>
+                    <span class="cookie-inline" id="cookieStatus">Проверка входа в YouTube…</span>
+                </span>
+            </label>
+        </div>
+
+        <div class="section">
+            <button id="saveBtn" class="primary" type="submit">Сохранить настройки</button>
+            <button id="testBtn" class="secondary" type="button">Проверить соединение</button>
+            <div class="unsaved" id="unsavedMark">Есть несохранённые изменения</div>
+        </div>
+
+        <div id="status" class="status"></div>
+
+        <div class="hint" id="cookieHint">
+            <strong>Важно:</strong> для скачивания возрастных и приватных видео необходимо быть авторизованным в YouTube.
+        </div>
+    </form>
+
+    <script src="popup.js"></script>
+</body>
+</html>

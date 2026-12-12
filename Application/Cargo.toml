@@ -1,0 +1,39 @@
+[package]
+name = "gimma-vid"
+version = "0.1.0"
+edition = "2024"
+
+# The produced .exe is named gimma-vid.exe — it must match the release asset
+# name the Launcher downloads (brand name in the UI stays "GimmaVid").
+[[bin]]
+name = "gimma-vid"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
+arboard = "3.7"
+rfd = "0.18.0"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+parking_lot = "0.13.0"
+dirs = "7.0.0"
+# Windows-only project: compile ONLY the DX12 backend. eframe uses
+# wgpu_no_default_features (it does not pull wgpu's default features), and
+# default-features=false here keeps wgpu's default backends (metal/gles/
+# vulkan/webgl) out. std/wgsl/web come from egui-wgpu; dx12 from this dep.
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12"] }
+
+[build-dependencies]
+# Embed resources/app.ico into the exe (Explorer/shortcut/taskbar icon).
+winres = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+strip = true
+codegen-units = 1

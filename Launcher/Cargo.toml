@@ -1,0 +1,41 @@
+[package]
+name = "launcher"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
+fs2 = "0.4.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+toml = "1.2.3"
+rfd = "0.18"
+# Direct clipboard access: eframe is built with default-features=false, so
+# egui-winit's OS-clipboard integration (the "clipboard" feature) is OFF —
+# ctx.copy_text() would silently fall back to an in-app-only buffer.
+# Application uses arboard directly too; keep the same approach.
+arboard = "3.7"
+# Windows-only project: compile ONLY the DX12 backend. eframe uses
+# wgpu_no_default_features (it does not pull wgpu's default features), and
+# default-features=false here keeps wgpu's default backends (metal/gles/
+# vulkan/webgl) out. std/wgsl/web come from egui-wgpu; dx12 from this dep.
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12"] }
+
+[[bin]]
+name = "launcher"
+path = "src/main.rs"
+
+[build-dependencies]
+# Embed resources/app.ico into the exe (Explorer/shortcut/taskbar icon).
+winres = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+strip = true
+codegen-units = 1

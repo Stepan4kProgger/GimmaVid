@@ -1,0 +1,6 @@
+app_url          = "https://github.com/Stepan4kProgger/GimmaVid/releases/latest/download/gimma-vid.exe"
+yt_dlp_url       = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+yt_dlp_path      = "./application/yt-dlp.exe"
+versions_path    = "./application/updater/versions.cfg"
+application_path = "./application/gimma-vid.exe"
+port             = 8080

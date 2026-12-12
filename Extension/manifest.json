@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "GimmaVid Extension",
+  "version": "1.12",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqLUavpKmEE6CTSiY3QdWJpQk/6XtU8ZQPXviPNZC2909F7rrGse+8lnJLGxZC78jBmqw6JeM0d4dmkmGaFIXzebo1CpFS9x9NMje4D7MjC9HznlbBzaFIX1dTW+mnZqgtHW7nBBacX6PGtcBLMMpufHFcEkjZiWvgHd/oJ884HLJPEVDhvesGFL1LXKU4iaW5n+1F5Zi3vZIR9pbchtXfm1Y/Uk4qKmm+4sFmTFimq4YrNCJN7UBpKsu7PpyhNsnggakVVPpitZxArrz88BSyyQUSruIa1BiQkVmqsTRkG1mT4nVL32OXzD31NZq7rjoKyN4CyUHfLfOM2vJUDsMQQIDAQAB",
+  "description": "Отправляет ссылки на видео YouTube в приложение GimmaVid (локальный сервер) с поддержкой cookie",
+  "permissions": [
+    "storage",
+    "cookies",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://*.youtube.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://*.youtube.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtube-to-ytdlp@gimmavid.local",
+      "strict_min_version": "121.0"
+    }
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Настройки GimmaVid"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "incognito": "split"
+}

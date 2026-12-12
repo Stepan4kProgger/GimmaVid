@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Настройки расширения GimmaVid</title>
+    <style>
+        /* GimmaVid theme: deep black-blue background with neon orange
+           (primary) and electric cyan (accent) accents, matching the app
+           icon (GimmaVidIcon.png). */
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #020B12;
+            color: #E8EDF2;
+            margin: 0;
+            padding: 40px 20px;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 560px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            font-size: 22px;
+            font-weight: 600;
+            margin: 0 0 6px;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        h1::before {
+            content: '';
+            width: 5px;
+            height: 26px;
+            background: linear-gradient(180deg, #FF5500, #01F8FD);
+            border-radius: 3px;
+        }
+        .subtitle {
+            color: #7C8EA0;
+            font-size: 13px;
+            margin: 0 0 28px 17px;
+        }
+
+        .section {
+            background: #0A1826;
+            border: 1px solid #153349;
+            border-radius: 14px;
+            padding: 20px;
+            margin-bottom: 16px;
+        }
+        .section h3 {
+            font-size: 12px;
+            font-weight: 600;
+            color: #8FA0AE;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin: 0 0 14px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            font-weight: 500;
+            font-size: 12px;
+            color: #8FA0AE;
+        }
+
+        input[type="text"], select {
+            width: 100%;
+            padding: 10px 12px;
+            background: #020B12;
+            border: 1px solid #153349;
+            border-radius: 10px;
+            color: #E8EDF2;
+            font-size: 13px;
+            font-family: inherit;
+            outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        input[type="text"]:focus, select:focus {
+            border-color: #01F8FD;
+            box-shadow: 0 0 0 3px rgba(1, 248, 253, 0.15);
+        }
+
+        /* Connection status chip: dot + short words, same as in the popup */
+        .conn-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            font-size: 13px;
+            color: #8FA0AE;
+        }
+        .conn-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #7C8EA0;
+            flex-shrink: 0;
+        }
+        .conn-chip.ok .conn-dot { background: #4ade80; }
+        .conn-chip.error .conn-dot { background: #f87171; }
+
+        button:focus-visible {
+            outline: 2px solid #01F8FD;
+            outline-offset: 2px;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 8px;
+        }
+        button {
+            padding: 11px 22px;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 500;
+            font-family: inherit;
+            transition: all 0.15s;
+        }
+        button.primary {
+            background: linear-gradient(135deg, #FF5500, #FF8A30);
+            color: #fff;
+            box-shadow: 0 2px 8px rgba(255, 85, 0, 0.3);
+        }
+        button.primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(255, 85, 0, 0.4);
+        }
+        button.danger {
+            background: #0A1826;
+            color: #FF7070;
+            border: 1px solid #4A2836;
+        }
+        button.danger:hover {
+            background: #14202E;
+            border-color: #6A3848;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Настройки расширения</h1>
+        <p class="subtitle">GimmaVid — расширенные параметры</p>
+
+        <div class="section">
+            <h3>Сервер</h3>
+            <label for="serverUrl">URL сервера</label>
+            <input type="text" id="serverUrl" placeholder="http://localhost:8080">
+            <div class="conn-row conn-chip" id="connChip">
+                <span class="conn-dot"></span><span id="connText">Проверка соединения…</span>
+            </div>
+        </div>
+
+        <div class="actions">
+            <button id="save" class="primary">Сохранить настройки</button>
+            <button id="reset" class="danger">Сбросить</button>
+        </div>
+    </div>
+
+    <script src="options.js"></script>
+</body>
+</html>
