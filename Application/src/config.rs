@@ -84,6 +84,11 @@ pub fn migrate_legacy_files() {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
+    /// Download directory. The default comes from the Windows environment
+    /// (the user's "Downloads" known folder) via `default_directory()` —
+    /// never a hardcoded path. The serde default also covers configs that
+    /// do not contain this field at all.
+    #[serde(default = "default_directory")]
     pub directory: PathBuf,
     pub clear_history_on_startup: bool,
     #[serde(default = "default_quality")]
@@ -94,10 +99,12 @@ pub struct Config {
     pub yt_dlp_path: PathBuf,
     #[serde(default = "default_ffmpeg")]
     pub ffmpeg_path: PathBuf,
-    /// JS runtime for yt-dlp; node.exe is placed next to the app .exe,
-    /// so the default is the bare name resolved by `which`.
-    #[serde(default = "default_node")]
-    pub node_path: PathBuf,
+    /// JS runtime for yt-dlp (QuickJS-NG, `qjs.exe`); it is placed next to
+    /// the app .exe, so the default is the bare name resolved by `which`.
+    /// `alias = "node_path"` keeps old config files readable (the field
+    /// was `node_path` before the node.exe → qjs migration, 2026-12-14).
+    #[serde(default = "default_js_runtime", alias = "node_path")]
+    pub js_runtime_path: PathBuf,
     #[serde(default = "default_max_filename")]
     pub max_filename_len: usize,
     /// Port of the local HTTP server for the browser extension (as in Java: 8080).
@@ -138,24 +145,31 @@ fn default_yt_dlp() -> PathBuf {
 fn default_ffmpeg() -> PathBuf {
     "ffmpeg".into()
 }
-fn default_node() -> PathBuf {
-    "node".into()
+fn default_js_runtime() -> PathBuf {
+    "qjs".into()
 }
 fn default_max_filename() -> usize {
     200
 }
 
+/// The download directory defaults to the OS environment's Downloads folder
+/// (`dirs::download_dir()`), so every user gets the path configured in their
+/// own Windows. Only if the known folder cannot be determined do we fall back
+/// to a subfolder of the system temp directory.
+fn default_directory() -> PathBuf {
+    dirs::download_dir().unwrap_or_else(|| std::env::temp_dir().join("yt-dlp-downloads"))
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
-            directory: dirs::download_dir()
-                .unwrap_or_else(|| std::env::temp_dir().join("yt-dlp-downloads")),
+            directory: default_directory(),
             clear_history_on_startup: false,
             quality: default_quality(),
             compatibility_mode: default_compat(),
             yt_dlp_path: default_yt_dlp(),
             ffmpeg_path: default_ffmpeg(),
-            node_path: default_node(),
+            js_runtime_path: default_js_runtime(),
             max_filename_len: default_max_filename(),
             server_port: default_server_port(),
             server_enabled: default_server_enabled(),
@@ -164,18 +178,46 @@ impl Default for Config {
     }
 }
 
+/// Migration rule (node.exe → qjs, 2026-12-14): old configs may hold the
+/// value "node" — that was the default before the migration. If the value
+/// is exactly "node" AND qjs.exe lies next to the app .exe, switch to
+/// "qjs" so the old config does not demand a missing node.exe. Any
+/// explicitly configured path (anything else) is left untouched.
+/// Returns true when the value was changed.
+fn migrate_node_runtime(c: &mut Config) -> bool {
+    if c.js_runtime_path.as_path() != Path::new("node") {
+        return false;
+    }
+    if app_dir().join("qjs.exe").exists() {
+        c.js_runtime_path = "qjs".into();
+        tracing::info!("config migration: js runtime \"node\" -> \"qjs\" (qjs.exe found next to the .exe)");
+        return true;
+    }
+    false
+}
+
 impl Config {
     pub fn load() -> Self {
         let path = config_path();
         match std::fs::read_to_string(&path) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                tracing::warn!("config parse error: {e}; using defaults");
-                let c = Self::default();
-                if let Err(e) = c.save() {
-                    tracing::warn!("config save error: {e}");
+            Ok(s) => {
+                let mut c = serde_json::from_str(&s).unwrap_or_else(|e| {
+                    tracing::warn!("config parse error: {e}; using defaults");
+                    let c = Self::default();
+                    if let Err(e) = c.save() {
+                        tracing::warn!("config save error: {e}");
+                    }
+                    c
+                });
+                // The defaults above are already "qjs"; migration only
+                // matters for a file parsed successfully with "node" in it.
+                if migrate_node_runtime(&mut c) {
+                    if let Err(e) = c.save() {
+                        tracing::warn!("config save error: {e}");
+                    }
                 }
                 c
-            }),
+            }
             Err(_) => {
                 let c = Self::default();
                 if let Err(e) = c.save() {

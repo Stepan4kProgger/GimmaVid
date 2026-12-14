@@ -156,7 +156,7 @@ pub struct AppState {
     pub history: Mutex<History>,
     pub yt_dlp_version: Mutex<Option<String>>,
     pub ffmpeg_version: Mutex<Option<String>>,
-    pub node_version: Mutex<Option<String>>,
+    pub js_runtime_version: Mutex<Option<String>>,
     /// Some("127.0.0.1:PORT") if the local server for the extension is running.
     pub extension_server: Mutex<Option<String>>,
     /// Time of the last request from the extension with cookies (for the
@@ -182,7 +182,7 @@ impl AppState {
             history: Mutex::new(history),
             yt_dlp_version: Mutex::new(None),
             ffmpeg_version: Mutex::new(None),
-            node_version: Mutex::new(None),
+            js_runtime_version: Mutex::new(None),
             extension_server: Mutex::new(None),
             extension_cookies: Mutex::new(None),
             extension_server_stop: Mutex::new(None),

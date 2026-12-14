@@ -49,7 +49,7 @@ pub fn fetch(
         }
     });
 
-    let (rt_key, rt_val) = crate::download::node_runtime();
+    let (rt_key, rt_val) = crate::download::js_runtime();
     let mut cmd = std::process::Command::new(yt_dlp);
     cmd.arg(url)
         .arg(rt_key)

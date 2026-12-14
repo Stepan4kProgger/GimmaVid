@@ -9,6 +9,9 @@ pub struct Config {
     pub app_url: String,
     pub yt_dlp_url: String,
     pub yt_dlp_path: PathBuf,
+    /// URL of the QuickJS-NG runtime (qjs.exe).
+    pub qjs_url: String,
+    pub qjs_path: PathBuf,
     pub versions_path: PathBuf,
     pub application_path: PathBuf,
 }
@@ -54,8 +57,24 @@ struct ConfigFile {
     app_url: String,
     yt_dlp_url: String,
     yt_dlp_path: String,
+    /// qjs fields: old launcher.toml files without them must still parse.
+    /// Plain `#[serde(default)]` would yield empty strings for String, so
+    /// the defaults come from the functions below (same values as
+    /// `ConfigFile::default()`).
+    #[serde(default = "default_qjs_url")]
+    qjs_url: String,
+    #[serde(default = "default_qjs_path")]
+    qjs_path: String,
     versions_path: String,
     application_path: String,
+}
+
+fn default_qjs_url() -> String {
+    "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe".into()
+}
+
+fn default_qjs_path() -> String {
+    "./application/qjs.exe".into()
 }
 
 impl Default for ConfigFile {
@@ -64,6 +83,8 @@ impl Default for ConfigFile {
             app_url: "https://github.com/Stepan4kProgger/GimmaVid/releases/latest/download/gimma-vid.exe".into(),
             yt_dlp_url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe".into(),
             yt_dlp_path: "./application/yt-dlp.exe".into(),
+            qjs_url: default_qjs_url(),
+            qjs_path: default_qjs_path(),
             versions_path: "./application/updater/versions.cfg".into(),
             application_path: "./application/gimma-vid.exe".into(),
         }
@@ -77,6 +98,8 @@ impl ConfigFile {
             app_url: self.app_url,
             yt_dlp_url: self.yt_dlp_url,
             yt_dlp_path: resolve_path(home, &self.yt_dlp_path),
+            qjs_url: self.qjs_url,
+            qjs_path: resolve_path(home, &self.qjs_path),
             versions_path: resolve_path(home, &self.versions_path),
             application_path: resolve_path(home, &self.application_path),
         }

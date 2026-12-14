@@ -8,6 +8,9 @@ pub fn atomic_install(
     yt_dlp_tmp: &Path,
     yt_dlp_dest: &Path,
     need_yt_dlp: bool,
+    qjs_tmp: &Path,
+    qjs_dest: &Path,
+    need_qjs: bool,
 ) -> Result<()> {
     if need_app {
         replace(app_tmp, app_dest)
@@ -18,6 +21,11 @@ pub fn atomic_install(
         replace(yt_dlp_tmp, yt_dlp_dest)
             .with_context(|| format!("установка {}", yt_dlp_dest.display()))?;
         tracing::info!("installed {}", yt_dlp_dest.display());
+    }
+    if need_qjs {
+        replace(qjs_tmp, qjs_dest)
+            .with_context(|| format!("установка {}", qjs_dest.display()))?;
+        tracing::info!("installed {}", qjs_dest.display());
     }
     Ok(())
 }

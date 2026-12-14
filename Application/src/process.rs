@@ -11,7 +11,7 @@ pub type LineSink = Arc<dyn Fn(bool, &str) + Send + Sync>;
 
 /// Windows only: suppress the console window of a child process. The app
 /// is a GUI program (no console of its own), so every console child
-/// (node/yt-dlp/ffmpeg/taskkill) would otherwise flash a black window on
+/// (qjs/yt-dlp/ffmpeg/taskkill) would otherwise flash a black window on
 /// each spawn — the version check alone spawns up to 36 such processes.
 #[cfg(windows)]
 pub fn no_window(cmd: &mut Command) {

@@ -12,6 +12,7 @@ pub const UNKNOWN_VERSION: &str = "unknown";
 pub struct Versions {
     pub app_version: Option<String>,
     pub yt_dlp_version: Option<String>,
+    pub qjs_version: Option<String>,
 }
 
 /// Tag of the latest GitHub release; `cancel` is checked between attempts —
@@ -106,6 +107,8 @@ pub fn load_local_versions(path: &Path) -> Option<Versions> {
                     v.app_version = Some(val.trim().into())
                 }
                 "ytdlp.version" => v.yt_dlp_version = Some(val.trim().into()),
+                // Missing key stays None (old versions.cfg without qjs).
+                "qjs.version" => v.qjs_version = Some(val.trim().into()),
                 _ => {}
             }
         }
@@ -120,9 +123,11 @@ pub fn load_local_versions(path: &Path) -> Option<Versions> {
 pub fn save_local_versions(path: &Path, v: &Versions) -> Result<()> {
     let app = v.app_version.as_deref().unwrap_or(UNKNOWN_VERSION);
     let yt = v.yt_dlp_version.as_deref().unwrap_or(UNKNOWN_VERSION);
+    // Raw tag_name (e.g. "v0.18.0") — needs_update compares strings as-is.
+    let qjs = v.qjs_version.as_deref().unwrap_or(UNKNOWN_VERSION);
     let content = format!(
-        "# Application versions configuration\ngimmavid.version={}\nytdlp.version={}\n",
-        app, yt
+        "# Application versions configuration\ngimmavid.version={}\nytdlp.version={}\nqjs.version={}\n",
+        app, yt, qjs
     );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;

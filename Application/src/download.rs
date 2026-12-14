@@ -77,8 +77,8 @@ fn run(
     if which(&cfg.ffmpeg_path).is_none() {
         anyhow::bail!("ffmpeg not found: {:?}", cfg.ffmpeg_path);
     }
-    if which(&cfg.node_path).is_none() {
-        anyhow::bail!("node not found: {:?}", cfg.node_path);
+    if which(&cfg.js_runtime_path).is_none() {
+        anyhow::bail!("qjs not found: {:?}", cfg.js_runtime_path);
     }
     std::fs::create_dir_all(&cfg.directory)?;
 
@@ -361,7 +361,7 @@ fn download_one(
     handle: &DownloadHandle,
     sink: process::LineSink,
 ) -> Result<()> {
-    let (rt_key, rt_val) = node_runtime();
+    let (rt_key, rt_val) = js_runtime();
     let yt_dlp = which(&cfg.yt_dlp_path).unwrap_or_else(|| cfg.yt_dlp_path.clone());
     let mut cmd = std::process::Command::new(yt_dlp);
     cmd.arg(url)
@@ -550,7 +550,7 @@ pub(crate) fn which(prog: &Path) -> Option<std::path::PathBuf> {
     if prog.components().count() > 1 {
         return prog.exists().then(|| prog.to_path_buf());
     }
-    // Look next to the application .exe first: yt-dlp/ffmpeg/node are placed exactly there
+    // Look next to the application .exe first: yt-dlp/ffmpeg/qjs are placed exactly there
     if let Some(dir) = exe_dir() {
         if let Some(found) = find_in(&dir, prog) {
             return Some(found);
@@ -583,16 +583,16 @@ fn find_in(dir: &Path, prog: &Path) -> Option<std::path::PathBuf> {
     full.exists().then(|| full)
 }
 
-/// `--js-runtimes` with an explicit path to node: node.exe may lie next to
-/// the .exe, and yt-dlp does not look for it there on its own.
-pub(crate) fn node_runtime() -> (String, String) {
-    match which(Path::new("node")) {
-        Some(p) => ("--js-runtimes".to_string(), format!("node:{}", p.display())),
-        None => ("--js-runtimes".to_string(), "node".to_string()),
+/// `--js-runtimes` with an explicit path to qjs (QuickJS-NG): qjs.exe may
+/// lie next to the .exe, and yt-dlp does not look for it there on its own.
+pub(crate) fn js_runtime() -> (String, String) {
+    match which(Path::new("qjs")) {
+        Some(p) => ("--js-runtimes".to_string(), format!("quickjs:{}", p.display())),
+        None => ("--js-runtimes".to_string(), "quickjs".to_string()),
     }
 }
 
-/// Result of checking a required binary (yt-dlp / ffmpeg / node).
+/// Result of checking a required binary (yt-dlp / ffmpeg / qjs).
 pub enum VersionCheck {
     /// The file is missing at the given path — the application cannot work.
     Missing,
@@ -607,7 +607,7 @@ pub enum VersionCheck {
 /// Unlike `version_string`, distinguishes "file missing" from "unresponsive".
 pub fn check_version(path: &Path, kind: &str) -> VersionCheck {
     // Spawn the RESOLVED path, not the raw config value: the config holds
-    // a bare name ("node"), and the file may lie next to the app .exe but
+    // a bare name ("qjs"), and the file may lie next to the app .exe but
     // not be on PATH — `which` knows how to find it.
     let resolved = match which(path) {
         Some(p) => p,
@@ -615,10 +615,11 @@ pub fn check_version(path: &Path, kind: &str) -> VersionCheck {
     };
     let mut cmd = std::process::Command::new(resolved);
     match kind {
-        // yt-dlp and node answer `--version` with the version on the first
-        // line (node prints e.g. "v20.11.0"); ffmpeg answers `-version` with
-        // a sentence where the version is the third word.
-        "yt-dlp" | "node" => {
+        // yt-dlp and qjs answer `--version` with the version on the first
+        // line (qjs prints the bare version, e.g. "0.18.0", verified on
+        // quickjs-ng v0.18.0); ffmpeg answers `-version` with a sentence
+        // where the version is the third word.
+        "yt-dlp" | "qjs" => {
             cmd.arg("--version");
         }
         _ => {
@@ -631,7 +632,7 @@ pub fn check_version(path: &Path, kind: &str) -> VersionCheck {
         process::local_temp(&mut cmd);
     }
     match process::run_capture(cmd) {
-        Ok((s, err)) if kind == "yt-dlp" || kind == "node" => {
+        Ok((s, err)) if kind == "yt-dlp" || kind == "qjs" => {
             let v = s.lines().next().unwrap_or("").trim().to_string();
             if v.is_empty() {
                 if !err.trim().is_empty() {

@@ -355,7 +355,7 @@ impl App {
             // check. "File not found" is an exact diagnosis — report at once;
             // "not responding" — wait for all attempts to be exhausted (PATH
             // / antivirus may be "warming up"), and report only once.
-            let mut notified = [false, false, false]; // yt-dlp, ffmpeg, node
+            let mut notified = [false, false, false]; // yt-dlp, ffmpeg, qjs
             // At most 10 attempts (5 s apart): a missing file is reported
             // at once, "unresponsive" only after all attempts are exhausted.
             for attempt in 0..10 {
@@ -364,7 +364,7 @@ impl App {
                 for (i, (kind, path)) in [
                     ("yt-dlp", cfg.yt_dlp_path.as_path()),
                     ("ffmpeg", cfg.ffmpeg_path.as_path()),
-                    ("node", cfg.node_path.as_path()),
+                    ("qjs", cfg.js_runtime_path.as_path()),
                 ]
                 .into_iter()
                 .enumerate()
@@ -372,7 +372,7 @@ impl App {
                     let version_slot = match i {
                         0 => &state_for_versions.yt_dlp_version,
                         1 => &state_for_versions.ffmpeg_version,
-                        _ => &state_for_versions.node_version,
+                        _ => &state_for_versions.js_runtime_version,
                     };
                     match download::check_version(path, kind) {
                         download::VersionCheck::Ok(v) => {
@@ -583,11 +583,11 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let yt = self.state.yt_dlp_version.lock().clone();
                     let ff = self.state.ffmpeg_version.lock().clone();
-                    let nd = self.state.node_version.lock().clone();
+                    let nd = self.state.js_runtime_version.lock().clone();
                     // None — the check has not finished yet; Some("—") — the
                     // binary is missing/unresponsive. The red label names the
                     // failed binaries, so the user sees WHICH one is broken.
-                    let checked = [("yt-dlp", yt), ("ffmpeg", ff), ("node", nd)];
+                    let checked = [("yt-dlp", yt), ("ffmpeg", ff), ("qjs", nd)];
                     if checked.iter().any(|(_, v)| v.is_none()) {
                         ui.weak(egui::RichText::new("Версии: загружаются…").size(14.0));
                     } else {
@@ -598,7 +598,7 @@ impl eframe::App for App {
                             .collect();
                         if bad.is_empty() {
                             ui.weak(format!(
-                                "yt-dlp {} · ffmpeg {} · node {}",
+                                "yt-dlp {} · ffmpeg {} · qjs {}",
                                 checked[0].1.as_deref().unwrap(),
                                 checked[1].1.as_deref().unwrap(),
                                 checked[2].1.as_deref().unwrap()

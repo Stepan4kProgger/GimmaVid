@@ -58,20 +58,23 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
         .unwrap_or_else(|| "приложение".into());
 
     send_status(tx, "Проверка обновлений");
-    let (app_v, yt_v) = fetch_versions_parallel(
+    let (app_v, yt_v, qjs_v) = fetch_versions_parallel(
         &client,
         &config.app_url,
         &config.yt_dlp_url,
+        &config.qjs_url,
         cancel,
     );
     let remote = Versions {
         app_version: Some(app_v),
         yt_dlp_version: Some(yt_v),
+        qjs_version: Some(qjs_v),
     };
     tracing::info!(
-        "Remote: app={:?} yt-dlp={:?}",
+        "Remote: app={:?} yt-dlp={:?} qjs={:?}",
         remote.app_version,
-        remote.yt_dlp_version
+        remote.yt_dlp_version,
+        remote.qjs_version
     );
 
     if cancel.load(Ordering::Relaxed) {
@@ -81,10 +84,10 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
     send_status(tx, "Проверка локальных версий");
     let local = load_local_versions(&config.versions_path);
 
-    let (need_app, need_yt_dlp) = match &local {
+    let (need_app, need_yt_dlp, need_qjs) = match &local {
         None => {
             tracing::info!("versions.cfg not found — полная переустановка");
-            (true, true)
+            (true, true, true)
         }
         Some(l) => {
             let app_needs = !config.application_path.exists()
@@ -94,11 +97,15 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
                     l.yt_dlp_version.as_deref(),
                     remote.yt_dlp_version.as_deref(),
                 );
-            (app_needs, yt_needs)
+            // qjs_version None (old versions.cfg without the key) or
+            // "unknown" locally -> needs_update returns true -> download.
+            let qjs_needs = !config.qjs_path.exists()
+                || needs_update(l.qjs_version.as_deref(), remote.qjs_version.as_deref());
+            (app_needs, yt_needs, qjs_needs)
         }
     };
 
-    if !need_app && !need_yt_dlp {
+    if !need_app && !need_yt_dlp && !need_qjs {
         send_status(tx, "Обновления не требуются");
         tracing::info!("Все файлы актуальны");
         return Ok(());
@@ -106,6 +113,7 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
 
     let app_tmp = with_suffix(&config.application_path, ".tmp");
     let yt_tmp = with_suffix(&config.yt_dlp_path, ".tmp");
+    let qjs_tmp = with_suffix(&config.qjs_path, ".tmp");
 
     if need_app {
         let msg = format!("Загрузка {app_name}");
@@ -149,6 +157,26 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
         )
         .context("скачивание yt-dlp.exe")?;
     }
+    if need_qjs {
+        send_status(tx, "Загрузка qjs.exe");
+        let tx2 = tx.clone();
+        download_with_retry(
+            &client,
+            &config.qjs_url,
+            &qjs_tmp,
+            "qjs.exe",
+            cancel,
+            move |p| {
+                let _ = tx2.send(UiEvent::Progress {
+                    percent: p.percent,
+                    message: "Загрузка qjs.exe".into(),
+                    downloaded: p.downloaded,
+                    total: p.total,
+                });
+            },
+        )
+        .context("скачивание qjs.exe")?;
+    }
 
     if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("обновление отменено");
@@ -162,6 +190,9 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
         &yt_tmp,
         &config.yt_dlp_path,
         need_yt_dlp,
+        &qjs_tmp,
+        &config.qjs_path,
+        need_qjs,
     )?;
 
     save_local_versions(&config.versions_path, &remote)?;
@@ -169,22 +200,28 @@ fn update_inner(config: &Config, tx: &Sender<UiEvent>, cancel: &AtomicBool) -> R
     Ok(())
 }
 
-/// Queries the GitHub API in parallel in two threads; `cancel`
+/// Queries the GitHub API in parallel in three threads; `cancel`
 /// interrupts the wait between attempts, not only after all retries.
 fn fetch_versions_parallel(
     client: &Client,
     app_url: &str,
     yt_url: &str,
+    qjs_url: &str,
     cancel: &AtomicBool,
-) -> (String, String) {
+) -> (String, String, String) {
     std::thread::scope(|scope| {
         let client_a = client.clone();
         let handle = scope.spawn(move || fetch_remote_version(&client_a, app_url, cancel));
+        let client_q = client.clone();
+        let qjs_handle = scope.spawn(move || fetch_remote_version(&client_q, qjs_url, cancel));
         let yt_v = fetch_remote_version(client, yt_url, cancel);
         let app_v = handle
             .join()
             .unwrap_or_else(|_| UNKNOWN_VERSION.to_string());
-        (app_v, yt_v)
+        let qjs_v = qjs_handle
+            .join()
+            .unwrap_or_else(|_| UNKNOWN_VERSION.to_string());
+        (app_v, yt_v, qjs_v)
     })
 }
 
