@@ -26,5 +26,5 @@ Thumbs.db
 desktop.ini
 *.bak
 
-# Local Claude Code config (machine-specific hooks, not for GitHub)
-.claude/
+# Personal release-notes file (kept out of the repo, lives on disk only)
+CHANGELOG.md
