@@ -31,16 +31,27 @@ function isOwnMutation(mutation) {
 // place – куда класть кнопку: 'self' – в сам контейнер, 'thumbnail' – в
 // ближайшую обёртку ytd-thumbnail (если обёртки нет – в контейнер);
 // innerLink – контейнер не ссылка, а div: URL видео берётся из ссылки
-// внутри контейнера по этому селектору.
+// внутри контейнера по этому селектору;
+// metaCard/metaRow – кнопка ставится в строку сведений карточки (новая
+// решётка): metaCard – родительский элемент карточки (closest), metaRow –
+// селектор строки сведений внутри него (querySelector). Если строка не
+// найдена – откат на раскладку из place (миниатюра).
+const META_PLACE_NEW_GRID = {
+    metaCard: 'yt-lockup-view-model',
+    // Первая строка сведений: имя канала, просмотры, дата публикации.
+    metaRow: 'yt-content-metadata-view-model .ytContentMetadataViewModelMetadataRow'
+};
+
 const THUMB_KINDS = [
     // Старый класс: якорь и есть миниатюра
     { match: 'a.yt-lockup-view-model__content-image[href*="/watch?v="]', place: 'self' },
     // Старый контейнер rich-grid-media: div, ссылка внутри
     { match: 'div#thumbnail.style-scope.ytd-rich-grid-media', place: 'self', innerLink: 'a[href*="/watch?v="]' },
-    // Новый класс: якорь и есть миниатюра
-    { match: 'a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self' },
+    // Новый класс: якорь и есть миниатюра; кнопка – в строку сведений:
+    // превью при наведении закрывает миниатюру и «съедает» кнопку там
+    { match: 'a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self', ...META_PLACE_NEW_GRID },
     // Ссылка внутри нового рендерера
-    { match: 'ytd-rich-item-renderer a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self' },
+    { match: 'ytd-rich-item-renderer a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self', ...META_PLACE_NEW_GRID },
     // Карточки на страницах каналов, видео и плейлистов: миниатюра
     // внутри обёртки ytd-thumbnail
     { match: 'ytd-grid-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="]', place: 'thumbnail' },
@@ -134,6 +145,19 @@ class YouTubeToYtDlpExtension {
                 opacity: 1 !important;
                 transform: scale(1.05) !important;
                 box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important;
+            }
+
+            /* Инлайн-кнопка в строке сведений (новая решётка): без
+               абсолютного позиционирования, компактнее по размеру,
+               прижимается к правому краю строки (margin-left: auto в
+               flex-раскладке строки). */
+            .yt-dlp-download-btn.yt-dlp-meta-btn {
+                position: static !important;
+                margin-left: auto !important;
+                align-self: center !important;
+                flex-shrink: 0 !important;
+                padding: 3px 8px !important;
+                font-size: 12px !important;
             }
 
             /* Кнопка на странице просмотра: не абсолютная, под заголовком */
@@ -274,24 +298,43 @@ class YouTubeToYtDlpExtension {
     }
 
     addButtonToThumbnail(container) {
-        // Проверяем, есть ли уже кнопка
-        if (container.querySelector('.yt-dlp-download-btn')) {
-            return;
-        }
-
         const kind = THUMB_KINDS.find(k => container.matches(k.match));
         if (!kind) {
             return;
         }
 
-        const button = this.createDownloadButton();
+        // Куда класть кнопку. Вариант строки сведений (D1: metaCard/
+        // metaRow): кнопка ставится рядом со сведениями о видео – при
+        // наведении превью закрывает миниатюру и «съедает» кнопку там.
+        // Строка не найдена – старая раскладка (миниатюра): кнопка не
+        // теряется при смене разметки YouTube.
+        let placeTarget = null;
+        let inline = false;
+        if (kind.metaCard && kind.metaRow) {
+            const card = container.closest(kind.metaCard);
+            placeTarget = card ? card.querySelector(kind.metaRow) : null;
+            inline = Boolean(placeTarget);
+        }
+        if (!placeTarget) {
+            placeTarget = kind.place === 'thumbnail'
+                ? (container.closest('ytd-thumbnail') || container)
+                : container;
+            placeTarget.style.position = 'relative';
+        }
 
-        // Куда класть кнопку: одним типам – прямо в контейнер, другим – в
-        // ближайшую обёртку ytd-thumbnail (если обёртки нет – в контейнер).
-        const placeTarget = kind.place === 'thumbnail'
-            ? (container.closest('ytd-thumbnail') || container)
-            : container;
-        placeTarget.style.position = 'relative';
+        // Проверка на дубль по месту вставки: в варианте строки кнопка
+        // лежит НЕ внутри контейнера (миниатюры), поэтому проверка одного
+        // контейнера её пропустила бы; проверка контейнера ловит кнопку,
+        // оставленную на миниатюре предыдущей версией расширения.
+        if (container.querySelector('.yt-dlp-download-btn') ||
+            placeTarget.querySelector('.yt-dlp-download-btn')) {
+            return;
+        }
+
+        const button = this.createDownloadButton();
+        if (inline) {
+            button.classList.add('yt-dlp-meta-btn');
+        }
         placeTarget.appendChild(button);
 
         button.onclick = (e) => {
