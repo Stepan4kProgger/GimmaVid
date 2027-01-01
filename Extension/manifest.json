@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GimmaVid Extension",
-  "version": "1.13",
+  "version": "1.14",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqLUavpKmEE6CTSiY3QdWJpQk/6XtU8ZQPXviPNZC2909F7rrGse+8lnJLGxZC78jBmqw6JeM0d4dmkmGaFIXzebo1CpFS9x9NMje4D7MjC9HznlbBzaFIX1dTW+mnZqgtHW7nBBacX6PGtcBLMMpufHFcEkjZiWvgHd/oJ884HLJPEVDhvesGFL1LXKU4iaW5n+1F5Zi3vZIR9pbchtXfm1Y/Uk4qKmm+4sFmTFimq4YrNCJN7UBpKsu7PpyhNsnggakVVPpitZxArrz88BSyyQUSruIa1BiQkVmqsTRkG1mT4nVL32OXzD31NZq7rjoKyN4CyUHfLfOM2vJUDsMQQIDAQAB",
   "description": "Отправляет ссылки на видео YouTube в приложение GimmaVid (локальный сервер) с поддержкой cookie",
   "permissions": [
