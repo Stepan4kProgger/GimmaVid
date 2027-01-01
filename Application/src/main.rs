@@ -2,20 +2,25 @@
 
 mod config;
 mod cookies;
+mod diagnostics;
 mod download;
 mod filename;
 mod format;
 mod history;
+mod http_serve;
 mod info;
 mod logging;
 mod process;
 mod server;
 mod state;
+mod theme;
 mod ui;
+mod updater;
 mod util;
+mod video_server;
 
 use std::sync::Arc;
-use tracing_subscriber::{layer::Layer, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, layer::Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{config::Config, history::History, state::AppState};
 
@@ -33,36 +38,105 @@ fn main() -> anyhow::Result<()> {
         .with(logging::MemoryLayer.with_filter(filter))
         .init();
 
-    log_process_context();
+    // WebView runtime for the video viewer (egui_webview). Created right
+    // after the logging init, per the crate's contract; cheap without CEF –
+    // it starts no engine,
+    // process or thread until the first webview is created. Must stay alive
+    // until `run_native` returns (hence the binding, kept to the end of main).
+    let _webview_runtime = egui_webview::Runtime::new();
+
+    // Environment setup (see `setup_env` for the invariant references).
+    // Called at this EXACT point in the startup sequence: after the WebView
+    // runtime is created, before `log_process_context`, the instance lock,
+    // config load and `run_native`. Do not reorder.
+    setup_env();
+
+    diagnostics::log_process_context();
+
+    // Single instance: the second copy must not touch config/history/locks.
+    // The lock is held until the process exits (released automatically, even
+    // on a crash). On failure the user gets a dialog instead of a silent exit.
+    let _instance_lock = match updater::acquire_instance_lock() {
+        Ok(l) => l,
+        // Plan item B13: «уже запущена» describes ONLY the busy case; an
+        // I/O failure (read-only `bin\`, permissions) gets its own honest
+        // text instead of a wrong diagnosis.
+        Err(updater::InstanceLockError::Busy) => {
+            tracing::warn!("single-instance lock busy: another copy is running");
+            rfd::MessageDialog::new()
+                .set_title("GimmaVid")
+                .set_description("Программа уже запущена")
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+            return Ok(());
+        }
+        Err(updater::InstanceLockError::Other(e)) => {
+            tracing::warn!("single-instance lock failed: {e}");
+            rfd::MessageDialog::new()
+                .set_title("GimmaVid")
+                .set_description(
+                    "Не удалось создать файл блокировки в папке программы. Проверьте, что папка программы доступна для записи.",
+                )
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+            return Ok(());
+        }
+    };
 
     // Move config/history from the working folder to %APPDATA% (one-time).
     config::migrate_legacy_files();
+    // Plan A1: sweep stale analysis dumps (`bin\info-*.json`) of runs that
+    // died before cleanup – no download can be in flight at startup.
+    download::sweep_stale_info_files();
+    // Plan B15: same discipline for atomic-write tmp files of crashed
+    // runs (`.{history|config}.<pid>.<seq>.tmp`) – the instance lock is
+    // held, no write can be in flight yet.
+    util::sweep_stale_tmp(&config::history_path());
+    util::sweep_stale_tmp(&config::config_path());
 
     let cfg = Config::load();
     let history = if cfg.clear_history_on_startup {
-        let mut h = History::load();
-        h.clear();
-        let _ = h.save();
+        // Plan item B11: the old file is about to be discarded anyway –
+        // loading and parsing it just to throw it away is wasted work
+        // (history can hold thousands of rows). Start from an empty
+        // history and write it out.
+        // Same silent-save class as download::delete (plan area 5): if this
+        // save fails the cleared state diverges from disk and stale records
+        // return on the next start – the user must see it in the log. (No
+        // toast here: the UI does not exist yet.)
+        let h = History::default();
+        if let Err(e) = h.save() {
+            tracing::warn!("не удалось сохранить историю после очистки при старте: {e}");
+        }
         h
     } else {
         History::load()
     };
     let state = Arc::new(AppState::new(cfg, history));
 
+    // Built-in updater: silent version check in the background (a dialog only
+    // if something is outdated; all failures are silent – see updater/mod.rs).
+    updater::spawn_update_check(Arc::clone(&state));
+
     // Local HTTP server for the browser extension (port as in the Java version).
     {
         let c = state.config.read();
         if c.server_enabled {
             let stop = server::start(Arc::clone(&state), c.server_port);
-            *state.extension_server_stop.lock() = stop;
+            state.extension_server.set_stop_flag(stop);
         }
     }
 
     let mut wgpu_config = eframe::egui_wgpu::WgpuConfiguration::default();
 
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_config.wgpu_setup {
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
-    }
+    // WebView2 pages are child windows of the app window; egui must present
+    // its surface ABOVE them (a topmost DirectComposition visual), which
+    // needs the DX12 backend. `apply_wgpu_configuration` sets
+    // `present_above_child_windows = true` + DX12 – it replaces the manual
+    // DX12-only block that used to live here (HANDOFF §0 invariant kept:
+    // egui_webview's wgpu dep is default-features=false + dx12, the same
+    // backend set as before).
+    egui_webview::platform::win32::apply_wgpu_configuration(&mut wgpu_config);
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -71,6 +145,15 @@ fn main() -> anyhow::Result<()> {
             .with_title("GimmaVid")
             .with_icon(app_icon()),
         wgpu_options: wgpu_config,
+        // Window-state persistence (eframe "persistence" feature, 2026-12-30,
+        // user request): position, size and the maximized flag are saved to
+        // this RON file on exit (and every 30 s) and restored on the next
+        // start. Portable mode is kept – the file lives in the `bin\` data
+        // folder next to config/history, NOT in %APPDATA% (eframe's default
+        // location). `persist_window` stays at its default (true); egui
+        // memory itself is NOT persisted (App::persist_egui_memory = false
+        // in ui.rs), so the file holds only the window geometry.
+        persistence_path: Some(config::bin_dir().join("window-state.ron")),
         ..Default::default()
     };
 
@@ -87,149 +170,32 @@ fn main() -> anyhow::Result<()> {
 /// at runtime on Windows (big + small icon); an invalid/missing asset falls
 /// back to the default egui icon instead of crashing the startup.
 fn app_icon() -> eframe::egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../resources/icon.png"))
-        .unwrap_or_default()
+    eframe::icon_data::from_png_bytes(include_bytes!("../resources/icon.png")).unwrap_or_default()
 }
 
-/// Diagnostics for the "open folder" investigation: log the process context
-/// at startup. A restricted context (e.g. low integrity level) explains
-/// ShellExecuteW error 5 and child-process failures such as 0xc0000142;
-/// these lines show which context the app actually runs in.
-fn log_process_context() {
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn OpenProcessToken(proc: isize, access: u32, token: *mut isize) -> i32;
-        fn GetTokenInformation(token: isize, class: u32, info: *mut u8, len: u32, ret: *mut u32) -> i32;
-        fn CloseHandle(h: isize) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn GetCurrentProcessId() -> u32;
-        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn QueryFullProcessImageNameW(proc: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
-        fn GetCommandLineW() -> *const u16;
-    }
-    #[link(name = "ntdll")]
-    unsafe extern "system" {
-        fn NtQueryInformationProcess(
-            proc: isize,
-            class: u32,
-            info: *mut u8,
-            len: u32,
-            ret: *mut u32,
-        ) -> i32;
-    }
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn IsUserAnAdmin() -> i32;
-    }
-
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_INTEGRITY_LEVEL: u32 = 25; // TokenIntegrityLevel
-
-    // TOKEN_MANDATORY_LABEL = { SID_AND_ATTRIBUTES label; }, where label.pSid
-    // points at a SID whose last sub-authority is the integrity RID.
-    let mut buf = [0u8; 64];
-    let mut ret = 0u32;
-    let mut integrity = String::from("?");
+/// Process environment setup – ALL `set_var` calls of the startup live here.
+///
+/// Called from `main` BEFORE `eframe::run_native` (and before any child
+/// process is spawned), at the exact point where the inline block used to
+/// sit: right after the WebView runtime creation, before `log_process_context`.
+///
+/// Variables:
+/// - `WEBVIEW2_USER_DATA_FOLDER` – WebView2 user data folder must live in
+///   the `bin\` data folder, NOT next to the .exe (portable layout rule: the
+///   app root holds only gimma-vid.exe). wry/egui_webview build the WebView2
+///   environment without a WebContext, so this environment variable is the
+///   only lever (verified: the EBWebView profile lands under `bin\`, never
+///   next to the .exe). Invariant: HANDOFF §0.1.9.
+///
+/// NOTE: the TEMP/TMP redirection for yt-dlp children (HANDOFF §0.1.5, the
+/// PyInstaller onefile bootloader fix) is intentionally NOT here – it is
+/// per-child via `process::prepare` (`cmd.env("TEMP", ...)`), not
+/// process-global, and must stay that way.
+///
+/// `set_var` is `unsafe` in edition 2024; safe here – single-threaded
+/// startup, nothing else reads the environment concurrently.
+fn setup_env() {
     unsafe {
-        let mut token: isize = 0;
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0
-            && GetTokenInformation(
-                token,
-                TOKEN_INTEGRITY_LEVEL,
-                buf.as_mut_ptr(),
-                buf.len() as u32,
-                &mut ret,
-            ) != 0
-        {
-            let sid_ptr = isize::from_ne_bytes(buf[0..8].try_into().unwrap());
-            if sid_ptr != 0 {
-                // The buffer holds SID_AND_ATTRIBUTES: label.pSid points at
-                // the SID. SID layout: byte 0 = revision, byte 1 =
-                // sub-authority count, bytes 2..8 = identifier authority,
-                // then the RIDs (4 bytes each); the last one is integrity.
-                let sid_bytes = sid_ptr as *const u8;
-                let count = *sid_bytes.add(1) as usize;
-                let len = 8 + count * 4;
-                let sid = std::slice::from_raw_parts(sid_ptr as *const u8, len);
-                let rid = u32::from_ne_bytes(sid[len - 4..].try_into().unwrap());
-                integrity = match rid {
-                    4096 => "4096 (низкий)".to_string(),
-                    8192 => "8192 (средний)".to_string(),
-                    _ => rid.to_string(),
-                };
-            }
-        }
-        CloseHandle(token);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", config::bin_dir());
     }
-
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "?".into());
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "?".into());
-    // The command line shows how this process was started: a plain double-click
-    // yields just the exe path, while a wrapper/launcher leaves its arguments.
-    let cmdline = {
-        unsafe {
-            let p = GetCommandLineW();
-            if p.is_null() {
-                "?".to_string()
-            } else {
-                let mut len = 0usize;
-                while *p.add(len) != 0 {
-                    len += 1;
-                }
-                String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
-            }
-        }
-    };
-    let mut session = 0u32;
-    // Parent process: a low integrity level on a double-clicked app means
-    // something launched it from a restricted context — the parent's PID and
-    // image path identify that launcher.
-    let mut parent = String::from("?");
-    unsafe {
-        let mut pbi = [0u8; 48];
-        let mut pret = 0u32;
-        let h = OpenProcess(0x1000, 0, GetCurrentProcessId()); // PROCESS_QUERY_LIMITED_INFORMATION
-        if h != 0
-            && NtQueryInformationProcess(h, 0, pbi.as_mut_ptr(), 48, &mut pret) == 0
-        {
-            // PROCESS_BASIC_INFORMATION (x64): Reserved1(0,4)+pad,
-            // PebBaseAddress(8), AffinityMask(16), BasePriority(24,4)+pad,
-            // UniqueProcessId(32), InheritedFromUniqueProcessId(40).
-            let parent_pid =
-                u64::from_ne_bytes(pbi[40..48].try_into().unwrap()) as u32;
-            let ph = OpenProcess(0x1000, 0, parent_pid);
-            if ph != 0 {
-                let mut name = [0u16; 260];
-                let mut len = 260u32;
-                if QueryFullProcessImageNameW(ph, 0, name.as_mut_ptr(), &mut len) != 0 {
-                    parent = format!(
-                        "{} (pid={parent_pid})",
-                        String::from_utf16_lossy(&name[..len as usize])
-                    );
-                } else {
-                    parent = format!("pid={parent_pid} (путь недоступен)");
-                }
-                CloseHandle(ph);
-            } else {
-                parent = format!("pid={parent_pid} (процесс уже закрыт)");
-            }
-        }
-    }
-    unsafe {
-        ProcessIdToSessionId(GetCurrentProcessId(), &mut session);
-    }
-    let admin = unsafe { IsUserAnAdmin() != 0 };
-
-    crate::logging::note(format!(
-        "контекст процесса: integrity={integrity}, elevated={admin}, session={session}, parent={parent}, exe={exe}, cwd={cwd}"
-    ));
-    crate::logging::note(format!("командная строка: {cmdline}"));
 }

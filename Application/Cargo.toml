@@ -2,9 +2,14 @@
 name = "gimma-vid"
 version = "0.1.0"
 edition = "2024"
+# Edition 2024 requires rustc 1.85; let-chains (introduced by clippy --fix
+# in plan item E2) require 1.88 – that is the real floor.
+rust-version = "1.88"
 
-# The produced .exe is named gimma-vid.exe — it must match the release asset
-# name the Launcher downloads (brand name in the UI stays "GimmaVid").
+# The produced .exe is named gimma-vid.exe – it must match the release asset
+# name of the update channel (brand name in the UI stays "GimmaVid"). Since
+# 2026-12 this single exe is also the auto-updater (self-update, formerly the
+# job of the now-deprecated Launcher crate).
 [[bin]]
 name = "gimma-vid"
 path = "src/main.rs"
@@ -13,7 +18,18 @@ path = "src/main.rs"
 anyhow = "1.0.105"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-eframe = { version = "0.38.0", default-features = false, features = ["wgpu_no_default_features", "default_fonts"] }
+# "clipboard" reconnects egui-winit to the OS clipboard: native Ctrl+C/X/V
+# in every TextEdit (URL field included). default-features=false previously
+# left it OFF, so Ctrl+V pasted from egui's internal (always-empty) fallback
+# buffer – fixed 2026-12-27. The feature is unrelated to the DX12-only wgpu
+# setup below (that constrains wgpu BACKENDS only); its deps (arboard,
+# bytemuck) are already in the tree, smithay-clipboard is Linux-gated.
+# "persistence" (2026-12-30, user request): eframe's window-state persistence
+# – position, size AND the maximized flag are saved to a RON file on exit /
+# every 30 s and restored on the next start (egui-winit `WindowSettings`).
+# The feature is NOT in eframe's defaults, hence listed here explicitly.
+# Deps (ron, serde) are unrelated to the DX12-only wgpu setup below.
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu_no_default_features", "default_fonts", "clipboard", "persistence"] }
 arboard = "3.7"
 rfd = "0.18.0"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
@@ -27,10 +43,48 @@ dirs = "7.0.0"
 # default-features=false here keeps wgpu's default backends (metal/gles/
 # vulkan/webgl) out. std/wgsl/web come from egui-wgpu; dx12 from this dep.
 wgpu = { version = "30.0.2", default-features = false, features = ["dx12"] }
+# Built-in updater (ported from the Launcher crate, 2026-12): ureq 3 –
+# natively blocking, no hyper/tokio/tower/url-icu stack (plan item 7.1,
+# ~80 crates lighter than the reqwest it replaced). default-features=false
+# drops the default `rustls` feature – it would enable rustls/aws-lc-rs
+# (needs a C/NASM toolchain, rejected since 2026-12, see HANDOFF §3) – and
+# `gzip` (the old reqwest setup did not send Accept-Encoding either).
+# `rustls-no-provider` keeps the ring choice: the updater thread installs
+# ring as the process-wide default provider, which ureq picks up before its
+# own fallbacks (see src/updater/mod.rs). `rustls-webpki-roots` = the
+# bundled Mozilla root store ureq verifies against. `json` = Body::read_json.
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+# Crypto provider for ureq's rustls: ureq itself depends on rustls without
+# any provider feature, so this direct dep enables `ring` and the updater
+# thread installs it as the process-wide default (src/updater/mod.rs).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# File locking: single-instance lock + update-phase lock.
+fs2 = "0.4.3"
+# Glyph icons (Phosphor, line-art – NOT emoji) for navigation/action buttons.
+# Depends on egui ^0.38 with default-features=false: no feature unification
+# impact on the DX12-only wgpu build (invariant, HANDOFF §0).
+egui-phosphor = "0.15"
+# History table view: `TableBuilder`/`Column` for the optional table
+# rendering of the download
+# list. default-features=false drops even mime_guess2 (the file loader);
+# the table module needs no optional features. Deps are ahash/enum-map/
+# itertools/log/profiling – NO wgpu: the DX12-only invariant is unaffected
+# (verified with `cargo tree -e features`, HANDOFF §0).
+egui_extras = { version = "0.38", default-features = false }
+# Video viewer for downloaded files: default feature `system-webview` –
+# on Windows that is wry 0.57 + WebView2 + egui-wgpu 0.38.1
+# (windows-present-above-child-windows) + wgpu 30 dx12, the SAME DX12 backend
+# as the HANDOFF §0 invariant, so the wgpu feature set does not widen.
+# Version pinned to 0.3 – the crate is WIP (rerun-io).
+egui_webview = "0.3"
 
 [build-dependencies]
 # Embed resources/app.ico into the exe (Explorer/shortcut/taskbar icon).
-winres = "0.1"
+# Since 2026-12-31 (plan item 7.2) this is embed-resource instead of the
+# abandoned winres 0.1 (last release ~2021): build.rs writes the .rc itself
+# (VERSIONINFO + icon, mirroring winres' default output) and embed-resource
+# compiles it with the Windows SDK rc.exe.
+embed-resource = "3.0.12"
 
 [profile.release]
 opt-level = "z"

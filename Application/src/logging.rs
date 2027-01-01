@@ -24,7 +24,9 @@ pub fn note(msg: impl AsRef<str>) {
 }
 
 fn push_line(msg: &str) {
-    let ts = chrono::Local::now().format("%H:%M:%S");
+    // Plan item B19: the date is part of the timestamp – a session that
+    // crosses midnight used to produce ambiguous lines in the log.
+    let ts = chrono::Local::now().format("%m-%d %H:%M:%S");
     let mut q = buf().lock();
     if q.len() >= CAP {
         q.pop_front();
@@ -45,7 +47,7 @@ impl<S: Subscriber> Layer<S> for MemoryLayer {
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         // The level filter (EnvFilter) is applied to the layer in main.rs, but
         // we additionally hard-ignore the chatty graphics backend: wgpu/naga
-        // spam TRACE events on every frame and mouse movement — they are not
+        // spam TRACE events on every frame and mouse movement – they are not
         // needed in the application log at any logging level.
         let _ = ctx;
         let target_full = event.metadata().target();
@@ -69,7 +71,7 @@ impl<S: Subscriber> Layer<S> for MemoryLayer {
 }
 
 /// Collects the `message` field (the format string with substituted values);
-/// the remaining fields are appended comma-separated — rare, but useful.
+/// the remaining fields are appended comma-separated – rare, but useful.
 #[derive(Default)]
 struct MsgVisitor {
     msg: String,

@@ -1,3 +1,20 @@
+// B5: локальный (loopback) адрес сервера – тот же проверку делает
+// background.js перед отправкой заголовка X-YouTube-Cookies (cookie уходят
+// на сервер только если адрес локальный). Дублирование намеренное: popup и
+// background – разные контексты MV3 без общего модуля.
+function isLoopbackUrl(urlString) {
+    if (!urlString) return false;
+    try {
+        const hostname = new URL(urlString).hostname;
+        return hostname === 'localhost'
+            || hostname === '127.0.0.1'
+            || hostname === '[::1]'
+            || hostname === '::1';
+    } catch {
+        return false;
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     const form = document.getElementById('settingsForm');
     const serverUrlInput = document.getElementById('serverUrl');
@@ -12,7 +29,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const connText = document.getElementById('connText');
     const unsavedMark = document.getElementById('unsavedMark');
 
-    // Snapshot of the last saved values — used for the "unsaved changes"
+    // Snapshot of the last saved values – used for the "unsaved changes"
     // marker. The popup closes silently; without this marker an edited but
     // unsaved URL/toggle would be lost without any hint.
     let savedSnapshot = null;
@@ -63,7 +80,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     // Загружаем сохраненные настройки из local-хранилища.
-    // Для старых версий расширения (до 1.6) — разовый запасной источник
+    // Для старых версий расширения (до 1.6) – разовый запасной источник
     // из sync-хранилища; миграцию выполняет background.
     chrome.storage.local.get(['serverUrl', 'sendCookies'], function(result) {
         if (result.serverUrl === undefined && result.sendCookies === undefined) {
@@ -83,7 +100,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Контекстная подсказка: показывается, только когда cookie-файлы
-    // выключены ИЛИ вход в YouTube не найден — в остальных случаях блок
+    // выключены ИЛИ вход в YouTube не найден – в остальных случаях блок
     // молчит и не шумит при каждом открытии.
     function updateHint() {
         const show = !sendCookiesCheckbox.checked || cookiesMissing;
@@ -93,6 +110,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // Проверка авторизационных cookie YouTube (SAPISID / __Secure-3PSID / SSID);
     // статус встроен в строку toggle.
     function checkYouTubeAuth() {
+        // Тот же список живёт в background.js (getYouTubeCookies);
+        // совпадение наборов закреплено tools/tests/extension_contracts.test.js (D5).
         const urls = [
             'https://www.youtube.com/',
             'https://m.youtube.com/',
@@ -116,10 +135,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
             cookiesMissing = !hasAuth;
             if (hasAuth) {
-                cookieStatusDiv.textContent = 'Вход в YouTube найден — приватные видео доступны.';
+                cookieStatusDiv.textContent = 'Вход в YouTube найден – приватные видео доступны.';
                 cookieStatusDiv.className = 'cookie-inline ok';
             } else {
-                cookieStatusDiv.textContent = 'Вход в YouTube не найден — приватные видео недоступны.';
+                cookieStatusDiv.textContent = 'Вход в YouTube не найден – приватные видео недоступны.';
                 cookieStatusDiv.className = 'cookie-inline missing';
             }
             updateHint();
@@ -133,13 +152,15 @@ document.addEventListener('DOMContentLoaded', function() {
         connText.textContent = text;
     }
 
-    // Проверка соединения. withDetails=false — «тихий» режим: обновляется
+    // Проверка соединения. withDetails=false – «тихий» режим: обновляется
     // только чип (автопроверка при открытии popup, большой блок не мешает);
-    // withDetails=true — результат также в большом блоке статуса (кнопка
+    // withDetails=true – результат также в большом блоке статуса (кнопка
     // «Проверить соединение»). onDone вызывается в любом случае.
     function checkServer(serverUrlOverride, withDetails, onDone) {
         if (withDetails) setChip('checking', 'Проверка соединения…');
-        chrome.runtime.sendMessage({ action: 'CHECK_SERVER', serverUrl: serverUrlOverride }, function(response) {
+        // withVersion – версия yt-dlp нужна только в большом блоке статуса;
+        // в «тихом» режиме background не делает лишний запрос (см. D2).
+        chrome.runtime.sendMessage({ action: 'CHECK_SERVER', serverUrl: serverUrlOverride, withVersion: withDetails }, function(response) {
             try {
                 if (chrome.runtime.lastError) {
                     setChip('error', 'Сервер недоступен');
@@ -169,7 +190,7 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Сохранение настроек (submit — по кнопке и по Enter в поле URL).
+    // Сохранение настроек (submit – по кнопке и по Enter в поле URL).
     form.addEventListener('submit', function(e) {
         e.preventDefault();
         const serverUrl = serverUrlInput.value.trim();
@@ -187,6 +208,11 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
+        // B5: cookie уходят серверу только при локальном адресе –
+        // предупреждаем сразу, чтобы пользователь не удивлялся, почему
+        // с не-локальным serverUrl не скачиваются приватные видео.
+        const cookieBlockedByRemote = sendCookies && !isLoopbackUrl(serverUrl);
+
         saveBtn.disabled = true;
         chrome.storage.local.set({
             serverUrl: serverUrl,
@@ -197,12 +223,14 @@ document.addEventListener('DOMContentLoaded', function() {
             let message = 'Настройки сохранены!';
             if (!sendCookies) {
                 message += '\n\nВнимание: передача cookie отключена. Вы не сможете скачивать приватные и возрастные видео.';
+            } else if (cookieBlockedByRemote) {
+                message += '\n\nВнимание: адрес сервера не локальный – cookie YouTube отправляться не будут (нужны для приватных видео). Загрузка будет работать без них.';
             }
-            showStatus(message, sendCookies ? 'success' : 'warning');
+            showStatus(message, sendCookies && !cookieBlockedByRemote ? 'success' : 'warning');
 
             // Обновляем настройки во вкладках YouTube
             updateYouTubeTabs();
-            // Чип соединения — сразу по новому адресу
+            // Чип соединения – сразу по новому адресу
             checkServer(serverUrl, false);
         });
     });
@@ -256,7 +284,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     checkYouTubeAuth();
-    // Автопроверка соединения при открытии popup — «тихая»: только чип,
+    // Автопроверка соединения при открытии popup – «тихая»: только чип,
     // без большого блока статуса.
     checkServer(undefined, false);
 });

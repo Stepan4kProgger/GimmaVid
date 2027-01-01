@@ -3,9 +3,53 @@
 // после паузы в мутациях.
 const OBSERVER_DEBOUNCE_MS = 250;
 
+// Узлы, которые создаёт само расширение (кнопки, уведомления, стили).
+// MutationObserver видит и собственные изменения: без этой проверки
+// вставка каждой кнопки «Скачать» и каждое уведомление запускали бы
+// полный повторный проход по документу.
+const OWN_NODE_SELECTOR = '.yt-dlp-download-btn, .yt-dlp-notification, ' +
+    '#yt-dlp-notification-queue, #yt-dlp-styles, #yt-dlp-spin-animation';
+
+function isOwnMutation(mutation) {
+    if (mutation.target.nodeType === 1 && mutation.target.closest(OWN_NODE_SELECTOR)) {
+        return true;
+    }
+    for (const nodes of [mutation.addedNodes, mutation.removedNodes]) {
+        for (const node of nodes) {
+            if (node.nodeType === 1 && node.closest(OWN_NODE_SELECTOR)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Таблица знаний о DOM YouTube (D1): скан миниатюр, вставка кнопки и
+// извлечение URL питаются отсюда – при смене вёрстки меняется только
+// эта таблица, а не три несинхронных копии селекторов.
+// match – селектор для querySelectorAll/matches;
+// place – куда класть кнопку: 'self' – в сам контейнер, 'thumbnail' – в
+// ближайшую обёртку ytd-thumbnail (если обёртки нет – в контейнер);
+// innerLink – контейнер не ссылка, а div: URL видео берётся из ссылки
+// внутри контейнера по этому селектору.
+const THUMB_KINDS = [
+    // Старый класс: якорь и есть миниатюра
+    { match: 'a.yt-lockup-view-model__content-image[href*="/watch?v="]', place: 'self' },
+    // Старый контейнер rich-grid-media: div, ссылка внутри
+    { match: 'div#thumbnail.style-scope.ytd-rich-grid-media', place: 'self', innerLink: 'a[href*="/watch?v="]' },
+    // Новый класс: якорь и есть миниатюра
+    { match: 'a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self' },
+    // Ссылка внутри нового рендерера
+    { match: 'ytd-rich-item-renderer a.ytLockupViewModelContentImage[href*="/watch?v="]', place: 'self' },
+    // Карточки на страницах каналов, видео и плейлистов: миниатюра
+    // внутри обёртки ytd-thumbnail
+    { match: 'ytd-grid-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="]', place: 'thumbnail' },
+    { match: 'ytd-playlist-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="]', place: 'thumbnail' },
+    { match: 'ytd-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="]', place: 'thumbnail' }
+];
+
 class YouTubeToYtDlpExtension {
     constructor() {
-        this.serverUrl = 'http://localhost:8080';
         this.sendCookies = true;
         this.processedThumbnails = new WeakSet();
         this.inFlightUrls = new Set();
@@ -29,7 +73,7 @@ class YouTubeToYtDlpExtension {
 
         this.addMessageListener();
 
-        // YouTube — SPA: при внутренней навигации страница не перезагружается,
+        // YouTube – SPA: при внутренней навигации страница не перезагружается,
         // поэтому перепроверяем миниатюры и страницу просмотра заново.
         document.addEventListener('yt-navigate-finish', () => {
             this.processThumbnails();
@@ -39,8 +83,10 @@ class YouTubeToYtDlpExtension {
 
     async loadSettings() {
         return new Promise((resolve) => {
-            chrome.storage.local.get(['serverUrl', 'sendCookies'], (result) => {
-                this.serverUrl = result.serverUrl || this.serverUrl;
+            // serverUrl здесь не читается намеренно: контент-скрипт его не
+            // использует – запросы на сервер отправляет фоновый service
+            // worker (background.js), а адрес сервера остаётся в настройках.
+            chrome.storage.local.get(['sendCookies'], (result) => {
                 this.sendCookies = result.sendCookies !== false;
                 resolve();
             });
@@ -153,9 +199,14 @@ class YouTubeToYtDlpExtension {
 
         // Наблюдатель за всем document.body с subtree: сужение области
         // наблюдения рискованно (селекторы миниатюр менялись несколько раз),
-        // поэтому вместо этого дебаунс — тяжёлый querySelectorAll выполняется
+        // поэтому вместо этого дебаунс – тяжёлый querySelectorAll выполняется
         // один раз на паузу в мутациях, а не на каждую пачку.
-        this.observer = new MutationObserver(() => {
+        this.observer = new MutationObserver((mutations) => {
+            // Пакет, состоящий только из собственных изменений расширения,
+            // перепроверку не требует – выходим без перепланирования.
+            if (mutations.every(isOwnMutation)) {
+                return;
+            }
             if (this.observerTimer) {
                 clearTimeout(this.observerTimer);
             }
@@ -180,16 +231,11 @@ class YouTubeToYtDlpExtension {
     }
 
     processThumbnails() {
-        // Комбинированный селектор для всех типов миниатюр
-        const videoContainers = document.querySelectorAll(`
-            a.yt-lockup-view-model__content-image[href*="/watch?v="],
-            div#thumbnail.style-scope.ytd-rich-grid-media,
-            a.ytLockupViewModelContentImage[href*="/watch?v="],
-            ytd-rich-item-renderer a.ytLockupViewModelContentImage[href*="/watch?v="],
-            ytd-grid-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="],
-            ytd-playlist-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="],
-            ytd-video-renderer a#thumbnail.yt-simple-endpoint[href*="/watch?v="]
-        `);
+        // Комбинированный селектор всех известных типов миниатюр (D1:
+        // список живёт в THUMB_KINDS и здесь не дублируется).
+        const videoContainers = document.querySelectorAll(
+            THUMB_KINDS.map(k => k.match).join(', ')
+        );
 
         requestAnimationFrame(() => {
             for (const container of videoContainers) {
@@ -202,7 +248,7 @@ class YouTubeToYtDlpExtension {
     }
 
     processWatchPage() {
-        // Кнопка на странице просмотра видео (/watch) — основной сценарий
+        // Кнопка на странице просмотра видео (/watch) – основной сценарий
         // пользователя: «смотрю видео, хочу скачать».
         const metadata = document.querySelector('ytd-watch-metadata') ||
                          document.querySelector('ytd-video-primary-info-renderer');
@@ -233,81 +279,28 @@ class YouTubeToYtDlpExtension {
             return;
         }
 
+        const kind = THUMB_KINDS.find(k => container.matches(k.match));
+        if (!kind) {
+            return;
+        }
+
         const button = this.createDownloadButton();
 
-        // Обработка разных типов контейнеров
-        if (container.matches('a.yt-lockup-view-model__content-image')) {
-            // Старый класс (может ещё встречаться)
-            container.style.position = 'relative';
-            container.appendChild(button);
-        }
-        else if (container.matches('div#thumbnail.style-scope.ytd-rich-grid-media')) {
-            // Старый контейнер rich-grid-media
-            container.style.position = 'relative';
-            container.appendChild(button);
-        }
-        else if (container.matches('a.ytLockupViewModelContentImage')) {
-            // Новый класс
-            container.style.position = 'relative';
-            container.appendChild(button);
-        }
-        else if (container.matches('ytd-rich-item-renderer a.ytLockupViewModelContentImage')) {
-            // Ссылка внутри нового рендерера
-            container.style.position = 'relative';
-            container.appendChild(button);
-        }
-        else if (container.matches('ytd-grid-video-renderer a#thumbnail.yt-simple-endpoint')) {
-            const thumbnailParent = container.closest('ytd-thumbnail');
-            if (thumbnailParent) {
-                thumbnailParent.style.position = 'relative';
-                thumbnailParent.appendChild(button);
-            } else {
-                container.style.position = 'relative';
-                container.appendChild(button);
-            }
-        }
-        else if (container.matches('ytd-playlist-video-renderer a#thumbnail.yt-simple-endpoint')) {
-            const thumbnailParent = container.closest('ytd-thumbnail');
-            if (thumbnailParent) {
-                thumbnailParent.style.position = 'relative';
-                thumbnailParent.appendChild(button);
-            } else {
-                container.style.position = 'relative';
-                container.appendChild(button);
-            }
-        }
-        else if (container.matches('ytd-video-renderer a#thumbnail.yt-simple-endpoint')) {
-            const thumbnailParent = container.closest('ytd-thumbnail');
-            if (thumbnailParent) {
-                thumbnailParent.style.position = 'relative';
-                thumbnailParent.appendChild(button);
-            } else {
-                container.style.position = 'relative';
-                container.appendChild(button);
-            }
-        }
+        // Куда класть кнопку: одним типам – прямо в контейнер, другим – в
+        // ближайшую обёртку ytd-thumbnail (если обёртки нет – в контейнер).
+        const placeTarget = kind.place === 'thumbnail'
+            ? (container.closest('ytd-thumbnail') || container)
+            : container;
+        placeTarget.style.position = 'relative';
+        placeTarget.appendChild(button);
 
         button.onclick = (e) => {
             e.stopPropagation();
             e.preventDefault();
-
-            // Определяем элемент, содержащий URL видео
-            let videoElement = container;
-
-            // Для старых контейнеров rich-grid-media ищем ссылку внутри
-            if (container.matches('div#thumbnail.style-scope.ytd-rich-grid-media')) {
-                const videoLink = container.querySelector('a[href*="/watch?v="]');
-                if (videoLink) {
-                    videoElement = videoLink;
-                }
-            }
-            // Для нового ytd-rich-item-renderer (если контейнер - это сам рендерер или вложенная ссылка)
-            else if (container.closest('ytd-rich-item-renderer')) {
-                const link = container.closest('ytd-rich-item-renderer').querySelector('a.ytLockupViewModelContentImage[href*="/watch?v="]');
-                if (link) videoElement = link;
-            }
-
-            this.handleDownloadClick(videoElement);
+            // Разбор URL целиком делает extractVideoUrl по той же таблице
+            // THUMB_KINDS (D1): прежний предварительный поиск ссылки здесь
+            // дублировал её первую половину и был избыточен.
+            this.handleDownloadClick(container);
         };
     }
 
@@ -354,7 +347,17 @@ class YouTubeToYtDlpExtension {
             return;
         }
         if (this.sentUrls.has(videoUrl)) {
-            this.showNotification('Это видео уже было отправлено в приложение', true);
+            // D11: URL блокируется на всю сессию вкладки (защита от двойных
+            // кликов и от повторной постановки в очередь). Для пожилого
+            // пользователя это тупик, если загрузка в приложении по какой-то
+            // причине не началась, – поэтому текст направляет к «Повтор» в
+            // истории приложения, а не просто констатирует факт отправки.
+            this.showNotification(
+                'Это видео уже было отправлено в приложение GimmaVid.\n\n' +
+                'Если загрузка не началась – откройте приложение GimmaVid ' +
+                'и нажмите «Повтор» в истории.',
+                true
+            );
             return;
         }
         this.inFlightUrls.add(videoUrl);
@@ -384,14 +387,14 @@ class YouTubeToYtDlpExtension {
 
                 if (response && response.success) {
                     // Сервер отвечает сразу после постановки в очередь,
-                    // а не после окончания загрузки — не обещаем «скачано».
+                    // а не после окончания загрузки – не обещаем «скачано».
                     // Успешно отправленные URL блокируем до конца сессии.
                     this.sentUrls.add(videoUrl);
                     this.showNotification('Отправлено в приложение GimmaVid', false);
 
                     // Предупреждение о cookie: ошибки авторизации приходят не
                     // в ответе сервера (он отвечает сразу), а позже в истории
-                    // приложения, поэтому предупреждаем заранее — по фактам
+                    // приложения, поэтому предупреждаем заранее – по фактам
                     // найденных cookie, а не по поиску подстрок в тексте.
                     if (this.sendCookies && response.cookiesFound === false) {
                         this.showNotification(
@@ -402,7 +405,7 @@ class YouTubeToYtDlpExtension {
                     } else if (this.sendCookies && response.hasAuth === false) {
                         this.showNotification(
                             'Среди cookie YouTube нет авторизационных.\n\n' +
-                            'Приватные и возрастные видео могут не скачаться — ' +
+                            'Приватные и возрастные видео могут не скачаться – ' +
                             'войдите в аккаунт YouTube в этом браузере.',
                             true
                         );
@@ -412,7 +415,9 @@ class YouTubeToYtDlpExtension {
 
                 const errorMsg = (response && response.error) || 'Неизвестная ошибка';
                 // Ветвление по машинному коду из background.js; поиск по
-                // подстрокам оставлен только как запасной вариант.
+                // подстрокам оставлен только как запасной вариант. Набор
+                // кодов сверяется с background.js тестом
+                // tools/tests/extension_contracts.test.js (D5).
                 const code = response ? response.code : null;
 
                 if (code === 'timeout') {
@@ -511,25 +516,18 @@ class YouTubeToYtDlpExtension {
     }
 
     extractVideoUrl(element) {
-        // Старый класс
-        if (element.matches('a.yt-lockup-view-model__content-image')) {
-            return this.normalizeYouTubeUrl(element.href);
+        // Тип определяется той же таблицей THUMB_KINDS (D1): у якорей URL
+        // берётся из href самого элемента, у div-контейнера – из ссылки
+        // внутри по innerLink.
+        const kind = THUMB_KINDS.find(k => element.matches(k.match));
+        if (kind) {
+            const link = kind.innerLink ? element.querySelector(kind.innerLink) : element;
+            if (link && link.href) {
+                return this.normalizeYouTubeUrl(link.href);
+            }
         }
-        // Старый контейнер rich-grid-media
-        if (element.matches('div#thumbnail.style-scope.ytd-rich-grid-media')) {
-            const link = element.querySelector('a[href*="/watch?v="]');
-            if (link) return this.normalizeYouTubeUrl(link.href);
-        }
-        // Новый класс
-        if (element.matches('a.ytLockupViewModelContentImage')) {
-            return this.normalizeYouTubeUrl(element.href);
-        }
-        // Новый рендерер
-        if (element.closest('ytd-rich-item-renderer')) {
-            const link = element.closest('ytd-rich-item-renderer').querySelector('a.ytLockupViewModelContentImage[href*="/watch?v="]');
-            if (link) return this.normalizeYouTubeUrl(link.href);
-        }
-        // Прочие (старые страницы каналов, плейлистов и т.д.)
+        // Прочие (старые страницы каналов, плейлистов и т.д.): любой
+        // элемент с href.
         if (element.href) {
             return this.normalizeYouTubeUrl(element.href);
         }
@@ -635,22 +633,6 @@ class YouTubeToYtDlpExtension {
                 }
             };
         }, 3000);
-    }
-
-    destroy() {
-        if (this.observer) {
-            this.observer.disconnect();
-            this.observer = null;
-        }
-        if (this.observerTimer) {
-            clearTimeout(this.observerTimer);
-            this.observerTimer = null;
-        }
-
-        this.notificationQueue = [];
-        this.isShowingNotification = false;
-
-        document.querySelectorAll('.yt-dlp-download-btn, .yt-dlp-notification, #yt-dlp-notification-queue').forEach(el => el.remove());
     }
 }
 

@@ -1,10 +1,12 @@
 // Машинные коды ошибок: контент-скрипт ветвится по ним вместо поиска
-// подстрок в тексте сообщения.
+// подстрок в тексте сообщения. Вторая половина контракта – ветвление
+// `code === '...'` в content.js; совпадение наборов литералов закреплено
+// тестом tools/tests/extension_contracts.test.js (D5).
 const ERR_TIMEOUT = 'timeout';
 const ERR_NETWORK = 'network';
 const ERR_BAD_RESPONSE = 'bad_response';
 
-// Сервер отвечает сразу после постановки в очередь, поэтому 20 секунд —
+// Сервер отвечает сразу после постановки в очередь, поэтому 20 секунд –
 // щедрый таймаут; прежние 10 минут бессмысленны.
 const REQUEST_TIMEOUT_MS = 20000;
 // Мягкий повтор: сервер может быть ещё в процессе запуска после открытия
@@ -27,7 +29,7 @@ function isNetworkError(error) {
 // Проверка hostname, а не подстроки: tab.url.includes('youtube.com')
 // матчил и youtube.com.evil.com, и cookie с другого сайта утекли бы в
 // заголовок запроса. m./www./studio. поддомены покрывает суффикс
-// '.youtube.com', а youtube.com без поддомена — точное сравнение.
+// '.youtube.com', а youtube.com без поддомена – точное сравнение.
 function isYouTubeUrl(urlString) {
     if (!urlString) return false;
     try {
@@ -38,12 +40,31 @@ function isYouTubeUrl(urlString) {
     }
 }
 
+// B5 (безопасность): заголовок X-YouTube-Cookies уходит ТОЛЬКО на локальный
+// (loopback) сервер. Опечатка в настройках или подменённый storage.local
+// отправил бы весь cookie-банк YouTube на удалённый хост – fetch из MV3
+// service worker при отправке host_permissions не ограничивается. Loopback:
+// localhost, 127.0.0.1, [::1] (hostname IPv6 в URL сохраняет квадратные
+// скобки). Образец – isYouTubeUrl: проверка hostname, а не подстроки.
+function isLoopbackUrl(urlString) {
+    if (!urlString) return false;
+    try {
+        const hostname = new URL(urlString).hostname;
+        return hostname === 'localhost'
+            || hostname === '127.0.0.1'
+            || hostname === '[::1]'
+            || hostname === '::1';
+    } catch {
+        return false;
+    }
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'DOWNLOAD_VIDEO') {
         handleDownload(request.videoUrl, sender.tab && sender.tab.id)
             .then(out => {
                 // Поля ответа сервера (success/message/id/...) плюс сведения
-                // о cookie — контент-скрипт предупреждает, если авторизационных
+                // о cookie – контент-скрипт предупреждает, если авторизационных
                 // cookie нет и приватное видео может не скачаться.
                 sendResponse({
                     ...out.result,
@@ -64,8 +85,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === 'CHECK_SERVER') {
         // Проверка по переданному URL (кнопка «Проверить соединение» в popup)
-        // или по сохранённому настройкам.
-        checkServerHealth(request.serverUrl)
+        // или по сохранённому настройкам. Версия yt-dlp запрашивается только
+        // в режиме с подробностями (withVersion): отдельный запрос к
+        // /api/download/version может занимать до 5 секунд, а «тихой»
+        // проверке (чип соединения) она не нужна.
+        checkServerHealth(request.serverUrl, request.withVersion === true)
             .then(result => sendResponse({ success: result.healthy, version: result.version }))
             .catch(error => sendResponse({ success: false, error: error.message }));
         return true;
@@ -119,6 +143,8 @@ async function getYouTubeCookies(tabId) {
                 return;
             }
 
+            // Тот же список живёт в popup.js (checkYouTubeAuth); совпадение
+            // наборов закреплено tools/tests/extension_contracts.test.js (D5).
             const urls = [
                 'https://www.youtube.com/',
                 'https://m.youtube.com/',
@@ -141,7 +167,7 @@ async function getYouTubeCookies(tabId) {
                     const allCookies = results.flat();
                     // Дедупликация по имени: cookie уходит одной строкой
                     // Name=Value; Name=Value, и дубли одного имени с разными
-                    // значениями (разные domain/path) ломают авторизацию —
+                    // значениями (разные domain/path) ломают авторизацию –
                     // принимающий парсер может взять не то значение.
                     // Остаётся первое вхождение.
                     const seen = new Set();
@@ -177,7 +203,6 @@ async function getYouTubeCookies(tabId) {
 
                     resolve({
                         cookieString,
-                        rawCookies: uniqueCookies,
                         hasAuth
                     });
                 })
@@ -191,12 +216,18 @@ async function handleDownload(videoUrl, tabId) {
     const serverUrl = settings.serverUrl;
 
     let youTubeCookies = null;
-    if (settings.sendCookies) {
+    // B5: cookie собираются и уходят заголовком ТОЛЬКО при loopback-адресе
+    // сервера. Для не-локального serverUrl загрузка всё равно уходит, но
+    // без cookie-заголовка – cookie-банк не покидает машину; приватное
+    // видео при этом может просто не скачаться.
+    if (settings.sendCookies && isLoopbackUrl(serverUrl)) {
         try {
             youTubeCookies = await getYouTubeCookies(tabId);
         } catch (cookieError) {
             console.warn('Could not get YouTube cookies:', cookieError.message);
         }
+    } else if (settings.sendCookies) {
+        console.warn('Cookie-заголовок пропущен: serverUrl не локальный –', serverUrl);
     }
     const cookieString = (youTubeCookies && youTubeCookies.cookieString) || '';
 
@@ -211,7 +242,13 @@ async function handleDownload(videoUrl, tabId) {
 
 // POST /api/download с таймаутом и одним мягким повтором при сетевой ошибке.
 // Cookie передаётся заголовком X-YouTube-Cookies (сервер отдаёт ему приоритет),
-// в теле остаётся только URL — так cookie не «утекает» вместе с телом запроса.
+// в теле остаётся только URL – так cookie не «утекает» вместе с телом запроса.
+//
+// Поведенческая заметка (D11): MV3 service worker может быть убит браузером
+// во время 20-секундного окна fetch – тогда content.js получит runtime-ошибку
+// («Ошибка расширения: ...») вместо сетевого кода. Случай редкий (worker живёт
+// минуты простоя), ветка в content.js обработана; таймаут сознательно не
+// сокращаем – 20 секунд покрывают медленный старт сервера приложения.
 async function postDownload(serverUrl, videoUrl, cookieString) {
     const headers = {
         'Content-Type': 'application/json',
@@ -221,7 +258,6 @@ async function postDownload(serverUrl, videoUrl, cookieString) {
         headers['X-YouTube-Cookies'] = cookieString;
     }
 
-    let lastNetworkError = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -265,7 +301,6 @@ async function postDownload(serverUrl, videoUrl, cookieString) {
                     `Сервер не ответил в течение ${REQUEST_TIMEOUT_MS / 1000} секунд.`);
             }
             if (isNetworkError(error)) {
-                lastNetworkError = error;
                 if (attempt < MAX_ATTEMPTS) {
                     console.warn(`Network error, retrying (${attempt}/${MAX_ATTEMPTS - 1}):`, error.message);
                     await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
@@ -274,12 +309,12 @@ async function postDownload(serverUrl, videoUrl, cookieString) {
                 throw codedError(ERR_NETWORK,
                     `Не удалось подключиться к серверу ${serverUrl}: ${error.message}`);
             }
-            throw error; // коды http_* и прочие — без повторов
+            throw error; // коды http_* и прочие – без повторов
         }
     }
 }
 
-async function checkServerHealth(serverUrlOverride) {
+async function checkServerHealth(serverUrlOverride, withVersion) {
     try {
         const settings = await getSettings();
         const serverUrl = (serverUrlOverride || settings.serverUrl || 'http://localhost:8080')
@@ -299,22 +334,25 @@ async function checkServerHealth(serverUrlOverride) {
             return { healthy: false };
         }
 
-        // Версия yt-dlp — справочно, ошибки игнорируем.
+        // Версия yt-dlp – справочно, ошибки игнорируем. Запрашиваем только
+        // когда результат показывается пользователю (см. обработчик CHECK_SERVER).
         let version = null;
-        try {
-            const versionController = new AbortController();
-            const versionTimeout = setTimeout(() => versionController.abort(), 5000);
-            const versionResponse = await fetch(`${serverUrl}/api/download/version`, {
-                method: 'GET',
-                headers: { 'Accept': 'text/plain' },
-                signal: versionController.signal
-            });
-            clearTimeout(versionTimeout);
-            if (versionResponse.ok) {
-                version = (await versionResponse.text()).trim() || null;
+        if (withVersion) {
+            try {
+                const versionController = new AbortController();
+                const versionTimeout = setTimeout(() => versionController.abort(), 5000);
+                const versionResponse = await fetch(`${serverUrl}/api/download/version`, {
+                    method: 'GET',
+                    headers: { 'Accept': 'text/plain' },
+                    signal: versionController.signal
+                });
+                clearTimeout(versionTimeout);
+                if (versionResponse.ok) {
+                    version = (await versionResponse.text()).trim() || null;
+                }
+            } catch (versionError) {
+                console.warn('Could not get yt-dlp version:', versionError.message);
             }
-        } catch (versionError) {
-            console.warn('Could not get yt-dlp version:', versionError.message);
         }
 
         return { healthy: true, version };

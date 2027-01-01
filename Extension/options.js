@@ -1,6 +1,6 @@
 document.addEventListener('DOMContentLoaded', function() {
     // Загрузка сохраненных настроек из local-хранилища.
-    // Для старых версий расширения (до 1.6) — разовый запасной источник
+    // Для старых версий расширения (до 1.6) – разовый запасной источник
     // из sync-хранилища; миграцию выполняет background.
     chrome.storage.local.get(['serverUrl'], function(data) {
         if (data.serverUrl === undefined) {
@@ -22,15 +22,36 @@ document.addEventListener('DOMContentLoaded', function() {
         if (state !== 'checking') connChip.classList.add(state);
         connText.textContent = text;
     }
-    chrome.runtime.sendMessage({ action: 'CHECK_SERVER' }, function(response) {
-        if (chrome.runtime.lastError) {
-            setChip('error', 'Сервер недоступен');
-        } else if (response.success) {
-            setChip('ok', 'Сервер работает');
-        } else {
-            setChip('error', 'Сервер недоступен');
-        }
-    });
+    // Версию yt-dlp не запрашиваем: на этой странице она не показывается.
+    function checkChip(serverUrlOverride) {
+        chrome.runtime.sendMessage({ action: 'CHECK_SERVER', serverUrl: serverUrlOverride }, function(response) {
+            if (chrome.runtime.lastError) {
+                setChip('error', 'Сервер недоступен');
+            } else if (response.success) {
+                setChip('ok', 'Сервер работает');
+            } else {
+                setChip('error', 'Сервер недоступен');
+            }
+        });
+    }
+    checkChip(undefined);
+
+    // Тот же широковещательный сигнал, что и в popup.js (updateYouTubeTabs).
+    // Дублирование намеренное: popup и options – разные контексты MV3
+    // без общего модуля.
+    function updateYouTubeTabs() {
+        chrome.tabs.query({url: '*://*.youtube.com/*'}, function(tabs) {
+            tabs.forEach(tab => {
+                chrome.tabs.sendMessage(tab.id, {
+                    action: 'RELOAD_SETTINGS'
+                }, function() {
+                    if (chrome.runtime.lastError) {
+                        // Контент-скрипт может быть не загружен
+                    }
+                });
+            });
+        });
+    }
 
     // Сохранение настроек
     document.getElementById('save').addEventListener('click', function() {
@@ -41,8 +62,19 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
+        // Та же проверка формата, что и в popup.js: иначе опечатка в адресе
+        // сохранится и проявится только красным чипом.
+        if (!serverUrl.startsWith('http://') && !serverUrl.startsWith('https://')) {
+            alert('URL должен начинаться с http:// или https://');
+            return;
+        }
+
         chrome.storage.local.set({ serverUrl: serverUrl }, function() {
             alert('Настройки сохранены');
+            // Открытые вкладки YouTube должны получить новый адрес, а чип –
+            // перепроверить соединение сразу по нему.
+            updateYouTubeTabs();
+            checkChip(serverUrl);
         });
     });
 
